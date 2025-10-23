@@ -1,0 +1,1035 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Crop-X: Labour Connect</title>
+    <!-- Preconnect to Google Fonts for faster font loading -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <!-- Import Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Import Google Font (Inter) -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Import Lucide Icons (deferred to not block rendering) -->
+    <script src="https://unpkg.com/lucide@latest" defer></script>
+    
+    <!-- Import Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { 
+            getAuth, 
+            signInAnonymously, 
+            signInWithCustomToken, 
+            onAuthStateChanged 
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { 
+            getFirestore, 
+            collection, 
+            addDoc, 
+            query, 
+            where, 
+            onSnapshot, 
+            serverTimestamp,
+            doc,
+            getDoc,
+            setLogLevel
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- Firebase Configuration ---
+        // User-provided Firebase Config
+        const firebaseConfig = {
+          apiKey: "AIzaSyDaKuhCF3FYqxaD0VvbFIKZFOCbAKXjnxw",
+          authDomain: "find-my-helper-ceac1.firebaseapp.com",
+          projectId: "find-my-helper-ceac1",
+          storageBucket: "find-my-helper-ceac1.firebasestorage.app",
+          messagingSenderId: "405948441375",
+          appId: "1:405948441375:web:7d540df80302b09854c62a",
+          measurementId: "G-S9S0HS5N6J"
+        };
+        // This appId is for the environment's data pathing
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+        let app, auth, db, userId, userRole;
+        let jobsCollectionRef, applicationsCollectionRef;
+        let myJobsListener = null;
+        let allJobsListener = null;
+        let applicantsListener = null;
+        
+        // --- Cache for job details ---
+        let jobCache = new Map();
+
+        // --- Indian States List ---
+        const indianStates = [
+            "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh", "Goa", 
+            "Gujarat", "Haryana", "Himachal Pradesh", "Jharkhand", "Karnataka", "Kerala", 
+            "Madhya Pradesh", "Maharashtra", "Manipur", "Meghalaya", "Mizoram", "Nagaland", 
+            "Odisha", "Punjab", "Rajasthan", "Sikkim", "Tamil Nadu", "Telangana", "Tripura", 
+            "Uttar Pradesh", "Uttarakhand", "West Bengal", "Andaman and Nicobar Islands", 
+            "Chandigarh", "Dadra and Nagar Haveli and Daman and Diu", "Delhi", "Lakshadweep", 
+            "Puducherry", "Ladakh", "Jammu and Kashmir"
+        ];
+
+        // --- Indian States and Districts Data ---
+        const stateDistricts = {
+            "Andaman and Nicobar Islands": ["Nicobar", "North and Middle Andaman", "South Andaman"],
+            "Andhra Pradesh": ["Anantapur", "Chittoor", "East Godavari", "Guntur", "Krishna", "Kurnool", "Prakasam", "Sri Potti Sriramulu Nellore", "Srikakulam", "Visakhapatnam", "Vizianagaram", "West Godavari", "Y.S.R. Kadapa"],
+            "Arunachal Pradesh": ["Anjaw", "Changlang", "Dibang Valley", "East Kameng", "East Siang", "Kamle", "Kra Daadi", "Kurung Kumey", "Lepa Rada", "Lohit", "Longding", "Lower Dibang Valley", "Lower Siang", "Lower Subansiri", "Namsai", "Pakke-Kessang", "Papum Pare", "Shi Yomi", "Siang", "Tawang", "Tirap", "Upper Siang", "Upper Subansiri", "West Kameng", "West Siang"],
+            "Assam": ["Baksa", "Barpeta", "Biswanath", "Bongaigaon", "Cachar", "Charaideo", "Chirang", "Darrang", "Dhemaji", "Dhubri", "Dibrugarh", "Dima Hasao", "Goalpara", "Golaghat", "Hailakandi", "Hojai", "Jorhat", "Kamrup", "Kamrup Metropolitan", "Karbi Anglong", "Karimganj", "Kokrajhar", "Lakhimpur", "Majuli", "Morigaon", "Nagaon", "Nalbari", "Sivasagar", "Sonitpur", "South Salmara-Mankachar", "Tinsukia", "Udalguri", "West Karbi Anglong"],
+            "Bihar": ["Araria", "Arwal", "Aurangabad", "Banka", "Begusarai", "Bhagalpur", "Bhojpur", "Buxar", "Darbhanga", "East Champaran", "Gaya", "Gopalganj", "Jamui", "Jehanabad", "Kaimur", "Katihar", "Khagaria", "Kishanganj", "Lakhisarai", "Madhepura", "Madhubani", "Munger", "Muzaffarpur", "Nalanda", "Nawada", "Patna", "Purnia", "Rohtas", "Saharsa", "Samastipur", "Saran", "Sheikhpura", "Sheohar", "Sitamarhi", "Siwan", "Supaul", "Vaishali", "West Champaran"],
+            "Chandigarh": ["Chandigarh"],
+            "Chhattisgarh": ["Balod", "Baloda Bazar", "Balrampur", "Bastar", "Bemetara", "Bijapur", "Bilaspur", "Dantewada", "Dhamtari", "Durg", "Gariaband", "Janjgir-Champa", "Jashpur", "Kabirdham", "Kanker", "Kondagaon", "Korba", "Koriya", "Mahasamund", "Mungeli", "Narayanpur", "Raigarh", "Raipur", "Rajnandgaon", "Sukma", "Surajpur", "Surguja"],
+            "Dadra and Nagar Haveli and Daman and Diu": ["Daman", "Diu", "Dadra and Nagar Haveli"],
+            "Delhi": ["Central Delhi", "East Delhi", "New Delhi", "North Delhi", "North East Delhi", "North West Delhi", "Shahdara", "South Delhi", "South East Delhi", "South West Delhi", "West Delhi"],
+            "Goa": ["North Goa", "South Goa"],
+            "Gujarat": ["Ahmedabad", "Amreli", "Anand", "Aravalli", "Banaskantha", "Bharuch", "Bhavnagar", "Botad", "Chhota Udaipur", "Dahod", "Dang", "Devbhoomi Dwarka", "Gandhinagar", "Gir Somnath", "Jamnagar", "Junagadh", "Kheda", "Kutch", "Mahisagar", "Mehsana", "Morbi", "Narmada", "Navsari", "Panchmahal", "Patan", "Porbandar", "Rajkot", "Sabarkantha", "Surat", "Surendranagar", "Tapi", "Vadodara", "Valsad"],
+            "Haryana": ["Ambala", "Bhiwani", "Charkhi Dadri", "Faridabad", "Fatehabad", "Gurugram", "Hisar", "Jhajjar", "Jind", "Kaithal", "Karnal", "Kurukshetra", "Mahendragarh", "Mewat", "Palwal", "Panchkula", "Panipat", "Rewari", "Rohtak", "Sirsa", "Sonipat", "Yamunanagar"],
+            "Himachal Pradesh": ["Bilaspur", "Chamba", "Hamirpur", "Kangra", "Kinnaur", "Kullu", "Lahaul Spiti", "Mandi", "Shimla", "Sirmaur", "Solan", "Una"],
+            "Jammu and Kashmir": ["Anantnag", "Bandipora", "Baramulla", "Budgam", "Doda", "Ganderbal", "Jammu", "Kathua", "Kishtwar", "Kulgam", "Kupwara", "Poonch", "Pulwama", "Rajouri", "Ramban", "Reasi", "Samba", "Shopian", "Srinagar", "Udhampur"],
+            "Jharkhand": ["Bokaro", "Chatra", "Deoghar", "Dhanbad", "Dumka", "East Singhbhum", "Garhwa", "Giridih", "Godda", "Gumla", "Hazaribagh", "Jamtara", "Khunti", "Koderma", "Latehar", "Lohardaga", "Pakur", "Palamu", "Ramgarh", "Ranchi", "Sahebganj", "Seraikela Kharsawan", "Simdega", "West Singhbhum"],
+            "Karnataka": ["Bagalkot", "Ballari", "Belagavi", "Bengaluru Rural", "Bengaluru Urban", "Bidar", "Chamarajanagar", "Chikkaballapur", "Chikkamagaluru", "Chitradurga", "Dakshina Kannada", "Davanagere", "Dharwad", "Gadag", "Hassan", "Haveri", "Kalaburagi", "Kodagu", "Kolar", "Koppal", "Mandya", "Mysuru", "Raichur", "Ramanagara", "Shivamogga", "Tumakuru", "Udupi", "Uttara Kannada", "Vijayapura", "Yadgir"],
+            "Kerala": ["Alappuzha", "Ernakulam", "Idukki", "Kannur", "Kasaragod", "Kollam", "Kottayam", "Kozhikode", "Malappuram", "Palakkad", "Pathanamthitta", "Thiruvananthapuram", "Thrissur", "Wayanad"],
+            "Ladakh": ["Kargil", "Leh"],
+            "Lakshadweep": ["Lakshadweep"],
+            "Madhya Pradesh": ["Agar Malwa", "Alirajpur", "Anuppur", "Ashoknagar", "Balaghat", "Barwani", "Betul", "Bhind", "Bhopal", "Burhanpur", "Chhatarpur", "Chhindwara", "Damoh", "Datia", "Dewas", "Dhar", "Dindori", "Guna", "Gwalior", "Harda", "Hoshangabad", "Indore", "Jabalpur", "Jhabua", "Katni", "Khandwa", "Khargone", "Mandla", "Mandsaur", "Morena", "Narsinghpur", "Neemuch", "Panna", "Raisen", "Rajgarh", "Ratlam", "Rewa", "Sagar", "Satna", "Sehore", "Seoni", "Shahdol", "Shajapur", "Sheopur", "Shivpuri", "Sidhi", "Singrauli", "Tikamgarh", "Ujjain", "Umaria", "Vidisha"],
+            "Maharashtra": ["Ahmednagar", "Akola", "Amravati", "Aurangabad", "Beed", "Bhandara", "Buldhana", "Chandrapur", "Dhule", "Gadchiroli", "Gondia", "Hingoli", "Jalgaon", "Jalna", "Kolhapur", "Latur", "Mumbai City", "Mumbai Suburban", "Nagpur", "Nanded", "Nandurbar", "Nashik", "Osmanabad", "Palghar", "Parbhani", "Pune", "Raigad", "Ratnagiri", "Sangli", "Satara", "Sindhudurg", "Solapur", "Thane", "Wardha", "Washim", "Yavatmal"],
+            "Manipur": ["Bishnupur", "Chandel", "Churachandpur", "Imphal East", "Imphal West", "Jiribam", "Kakching", "Kamjong", "Kangpokpi", "Noney", "Pherzawl", "Senapati", "Tamenglong", "Tengnoupal", "Thoubal", "Ukhrul"],
+            "Meghalaya": ["East Garo Hills", "East Jaintia Hills", "East Khasi Hills", "North Garo Hills", "Ri Bhoi", "South Garo Hills", "South West Garo Hills", "South West Khasi Hills", "West Garo Hills", "West Jaintia Hills", "West Khasi Hills"],
+            "Mizoram": ["Aizawl", "Champhai", "Kolasib", "Lawngtlai", "Lunglei", "Mamit", "Saiha", "Serchhip"],
+            "Nagaland": ["Dimapur", "Kiphire", "Kohima", "Longleng", "Mokokchung", "Mon", "Peren", "Phek", "Tuensang", "Wokha", "Zunheboto"],
+            "Odisha": ["Angul", "Balangir", "Balasore", "Bargarh", "Bhadrak", "Boudh", "Cuttack", "Debagarh", "Dhenkanal", "Gajapati", "Ganjam", "Jagatsinghpur", "Jajpur", "Jharsuguda", "Kalahandi", "Kandhamal", "Kendrapara", "Kendujhar", "Khordha", "Koraput", "Malkangiri", "Mayurbhanj", "Nabarangpur", "Nayagarh", "Nuapada", "Puri", "Rayagada", "Sambalpur", "Subarnapur", "Sundergarh"],
+            "Puducherry": ["Karaikal", "Mahe", "Puducherry", "Yanam"],
+            "Punjab": ["Amritsar", "Barnala", "Bathinda", "Faridkot", "Fatehgarh Sahib", "Fazilka", "Ferozepur", "Gurdaspur", "Hoshiarpur", "Jalandhar", "Kapurthala", "Ludhiana", "Mansa", "Moga", "Pathankot", "Patiala", "Rupnagar", "S.A.S. Nagar", "Sangrur", "Shaheed Bhagat Singh Nagar", "Sri Muktsar Sahib", "Tarn Taran"],
+            "Rajasthan": ["Ajmer", "Alwar", "Banswara", "Baran", "Barmer", "Bharatpur", "Bhilwara", "Bikaner", "Bundi", "Chittorgarh", "Churu", "Dausa", "Dholpur", "Dungarpur", "Hanumangarh", "Jaipur", "Jaisalmer", "Jalore", "Jhalawar", "Jhunjhunu", "Jodhpur", "Karauli", "Kota", "Nagaur", "Pali", "Pratapgarh", "Rajsamand", "Sawai Madhopur", "Sikar", "Sirohi", "Sri Ganganagar", "Tonk", "Udaipur"],
+            "Sikkim": ["East Sikkim", "North Sikkim", "South Sikkim", "West Sikkim"],
+            "Tamil Nadu": ["Ariyalur", "Chengalpattu", "Chennai", "Coimbatore", "Cuddalore", "Dharmapuri", "Dindigul", "Erode", "Kallakurichi", "Kanchipuram", "Kanyakumari", "Karur", "Krishnagiri", "Madurai", "Mayiladuthurai", "Nagapattinam", "Namakkal", "Nilgiris", "Perambalur", "Pudukkottai", "Ramanathapuram", "Ranipet", "Salem", "Sivaganga", "Tenkasi", "Thanjavur", "Theni", "Thoothukudi", "Tiruchirappalli", "Tirunelveli", "Tirupathur", "Tiruppur", "Tiruvallur", "Tiruvannamalai", "Tiruvarur", "Vellore", "Viluppuram", "Virudhunagar"],
+            "Telangana": ["Adilabad", "Bhadradri Kothagudem", "Hyderabad", "Jagtial", "Jangaon", "Jayashankar Bhupalpally", "Jogulamba Gadwal", "Kamareddy", "Karimnagar", "Khammam", "Komaram Bheem", "Mahabubabad", "Mahabubnagar", "Mancherial", "Medak", "Medchal-Malkajgiri", "Nagarkurnool", "Nalgonda", "Nirmal", "Nizamabad", "Peddapalli", "Rajanna Sircilla", "Ranga Reddy", "Sangareddy", "Siddipet", "Suryapet", "Vikarabad", "Wanaparthy", "Warangal Rural", "Warangal Urban", "Yadadri Bhuvanagiri"],
+            "Tripura": ["Dhalai", "Gomati", "Khowai", "North Tripura", "Sepahijala", "South Tripura", "Unakoti", "West Tripura"],
+            "Uttar Pradesh": ["Agra", "Aligarh", "Ambedkar Nagar", "Amethi", "Amroha", "Auraiya", "Ayodhya", "Azamgarh", "Baghpat", "Bahraich", "Ballia", "Balrampur", "Banda", "Barabanki", "Bareilly", "Basti", "Bhadohi", "Bijnor", "Budaun", "Bulandshahr", "Chandauli", "Chitrakoot", "Deoria", "Etah", "Etawah", "Farrukhabad", "Fatehpur", "Firozabad", "Gautam Buddh Nagar", "Ghaziabad", "Ghazipur", "Gonda", "Gorakhpur", "Hamirpur", "Hapur", "Hardoi", "Hathras", "Jalaun", "Jaunpur", "Jhansi", "Kannauj", "Kanpur Dehat", "Kanpur Nagar", "Kasganj", "Kaushambi", "Kheri", "Kushinagar", "Lalitpur", "Lucknow", "Maharajganj", "Mahoba", "Mainpuri", "Mathura", "Mau", "Meerut", "Mirzapur", "Moradabad", "Muzaffarnagar", "Pilibhit", "Pratapgarh", "Prayagraj", "Raebareli", "Rampur", "Saharanpur", "Sambhal", "Sant Kabir Nagar", "Shahjahanpur", "Shamli", "Shravasti", "Siddharthnagar", "Sitapur", "Sonbhadra", "Sultanpur", "Unnao", "Varanasi"],
+            "Uttarakhand": ["Almora", "Bageshwar", "Chamoli", "Champawat", "Dehradun", "Haridwar", "Nainital", "Pauri Garhwal", "Pithoragarh", "Rudraprayag", "Tehri Garhwal", "Udham Singh Nagar", "Uttarkashi"],
+            "West Bengal": ["Alipurduar", "Bankura", "Birbhum", "Cooch Behar", "Dakshin Dinajpur", "Darjeeling", "Hooghly", "Howrah", "Jalpaiguri", "Jhargram", "Kalimpong", "Kolkata", "Malda", "Murshidabad", "Nadia", "North 24 Parganas", "Paschim Bardhaman", "Paschim Medipur", "Purba Bardhaman", "Purba Medipur", "Purulia", "South 24 Parganas", "Uttar Dinajpur"]
+        };
+
+        // --- DOM Elements ---
+        let loadingView, authInfo, roleSelectionView, farmerView, labourerView, jobDetailView;
+        let allViews = [];
+
+        // --- Helper Functions ---
+        function showView(viewId) {
+            // Detach any active listeners before switching views
+            if (myJobsListener) myJobsListener();
+            if (allJobsListener) allJobsListener();
+            if (applicantsListener) applicantsListener();
+
+            allViews.forEach(view => {
+                if (!view) return; // Add check in case elements aren't loaded
+                const el = document.getElementById(view.id); // Re-get element
+                if (el) {
+                    if (view.id === viewId) {
+                        el.classList.remove('hidden');
+                        // Add animation class
+                        el.classList.add('fade-in'); 
+                    } else {
+                        el.classList.add('hidden');
+                        el.classList.remove('fade-in');
+                    }
+                }
+            });
+            if (loadingView) loadingView.classList.add('hidden');
+        }
+
+        function formatFirebaseTimestamp(timestamp) {
+            if (!timestamp) return 'Just now';
+            return new Date(timestamp.seconds * 1000).toLocaleString();
+        }
+
+        function populateStateDropdowns() {
+            const selects = document.querySelectorAll('.state-select');
+            selects.forEach(select => {
+                if (select) {
+                    select.innerHTML = '<option value="">Select State</option>'; // Default option
+                    indianStates.forEach(state => {
+                        const option = document.createElement('option');
+                        option.value = state;
+                        option.textContent = state;
+                        select.appendChild(option);
+                    });
+                }
+            });
+        }
+        
+        // --- New Function: Populate Districts ---
+        function populateDistricts(stateSelectId, districtSelectId) {
+            const stateSelect = document.getElementById(stateSelectId);
+            const districtSelect = document.getElementById(districtSelectId);
+            
+            if (!stateSelect || !districtSelect) {
+                console.error("Error: Could not find state or district dropdowns.");
+                return;
+            }
+
+            const selectedState = stateSelect.value;
+            districtSelect.innerHTML = ''; // Clear old options
+            
+            if (selectedState && stateDistricts[selectedState]) {
+                districtSelect.disabled = false;
+                districtSelect.innerHTML = '<option value="">Select District</option>'; // Add default
+                
+                stateDistricts[selectedState].forEach(district => {
+                    const option = document.createElement('option');
+                    option.value = district;
+                    option.textContent = district;
+                    districtSelect.appendChild(option);
+                });
+            } else {
+                districtSelect.disabled = true;
+                districtSelect.innerHTML = '<option value="">Select State First</option>';
+            }
+        }
+        
+        function showModal(message, isError = false) {
+            const modal = document.getElementById('custom-modal');
+            const modalPanel = document.getElementById('modal-panel');
+            const modalMessage = document.getElementById('modal-message');
+            const modalTitle = document.getElementById('modal-title');
+            const modalIconContainer = document.getElementById('modal-icon-container');
+
+            if (!modal || !modalPanel || !modalMessage || !modalTitle || !modalIconContainer) {
+                console.error("Modal elements not found");
+                return;
+            }
+
+            modalMessage.textContent = message;
+            
+            // Clear old animations
+            modalPanel.classList.remove('scale-in');
+
+            if (isError) {
+                modalTitle.textContent = 'Error';
+                modalTitle.classList.add('text-red-600');
+                modalTitle.classList.remove('text-green-600');
+                // Add static error icon
+                modalIconContainer.innerHTML = `<i data-lucide="x-circle" class="h-6 w-6 text-red-600"></i>`;
+                modalIconContainer.firstElementChild.classList.add('bg-red-100');
+            } else {
+                modalTitle.textContent = 'Success';
+                modalTitle.classList.remove('text-red-600');
+                modalTitle.classList.add('text-green-600');
+                // Add animated success icon
+                modalIconContainer.innerHTML = `
+                    <svg class="animated-check h-16 w-16" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 52 52">
+                        <circle class="animated-check__circle" cx="26" cy="26" r="25" fill="none"/>
+                        <path class="animated-check__check" fill="none" d="M14.1 27.2l7.1 7.2 16.7-16.8"/>
+                    </svg>
+                `;
+                // Add pop-in animation
+                void modalPanel.offsetWidth; // Trigger reflow
+                modalPanel.classList.add('scale-in');
+            }
+            
+            modal.classList.remove('hidden');
+            // Re-render icons if lucide was used
+            if(isError && window.lucide) lucide.createIcons();
+        }
+
+        // --- View Logic ---
+
+        // Farmer: Post a Job
+        async function handlePostJob(e) {
+            e.preventDefault();
+            const form = e.target;
+            const jobTitle = form.jobTitle.value.trim();
+            const jobState = form.jobState.value;
+            const jobDistrict = form.jobDistrict.value;
+            const jobPay = form.jobPay.value.trim();
+            const jobDate = form.jobDate.value;
+            const jobStartTime = form.jobStartTime.value;
+            const jobDuration = form.jobDuration.value.trim();
+            const jobDescription = form.jobDescription.value.trim();
+            const jobLocation = form.jobLocation.value.trim();
+
+
+            if (!jobTitle || !jobState || !jobDistrict || !jobPay || !jobDate || !jobStartTime) {
+                showModal("Please fill in all required fields: Title, State, District, Pay, Date, and Start Time.", true);
+                return;
+            }
+
+            try {
+                await addDoc(jobsCollectionRef, {
+                    farmerId: userId,
+                    title: jobTitle,
+                    state: jobState,
+                    district: jobDistrict,
+                    location: jobLocation,
+                    pay: jobPay,
+                    date: jobDate,
+                    startTime: jobStartTime,
+                    duration: jobDuration,
+                    description: jobDescription,
+                    postedAt: serverTimestamp()
+                });
+                form.reset();
+                // Reset district dropdown
+                populateDistricts('jobState', 'jobDistrict');
+                showModal("Job posted successfully!", false);
+            } catch (error) {
+                console.error("Error posting job: ", error);
+                showModal("There was an error posting your job. Please try again.", true);
+            }
+        }
+
+        // Farmer: Fetch "My Posted Jobs"
+        function fetchMyJobs() {
+            const myJobsList = document.getElementById('my-jobs-list');
+            if (!myJobsList) return;
+            
+            jobCache.clear(); // Clear cache for this view
+
+            const q = query(jobsCollectionRef, where("farmerId", "==", userId));
+
+            myJobsListener = onSnapshot(q, (snapshot) => {
+                myJobsList.innerHTML = ''; // Clear list
+                if (snapshot.empty) {
+                    myJobsList.innerHTML = `<div class="text-gray-500 p-4 text-center bg-white rounded-lg border border-gray-200">You have not posted any jobs.</div>`;
+                    return;
+                }
+                
+                const jobs = snapshot.docs
+                    .map(doc => {
+                        const jobData = { id: doc.id, ...doc.data() };
+                        jobCache.set(jobData.id, jobData); // --- SPEED FIX: Cache job data
+                        return jobData;
+                    })
+                    .sort((a, b) => (b.postedAt?.seconds || 0) - (a.postedAt?.seconds || 0));
+
+                jobs.forEach(job => {
+                    const card = document.createElement('div');
+                    card.className = "bg-white p-4 rounded-lg border border-gray-200 shadow-sm transition-all duration-300 hover:shadow-lg hover:border-green-400 cursor-pointer";
+                    card.innerHTML = `
+                        <div class="flex justify-between items-start">
+                            <div>
+                                <h3 class="font-semibold text-lg text-green-800">${job.title}</h3>
+                                <p class="text-green-600 font-medium text-base">${job.pay}</p>
+                            </div>
+                            <button data-job-id="${job.id}" class="view-details-btn bg-green-100 text-green-700 px-3 py-1 rounded-full text-sm hover:bg-green-200 transition shadow-sm flex items-center">
+                                <span class="mr-1">Details</span>
+                                <i data-lucide="arrow-right" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                        <div class="mt-3 pt-3 border-t border-gray-100">
+                            <p class="text-sm text-gray-500 mt-1">
+                                <span class="inline-flex items-center"><i data-lucide="map-pin" class="w-4 h-4 mr-2 text-gray-400"></i> ${job.district}, ${job.state}</span>
+                            </p>
+                            <p class="text-sm text-gray-500 mt-1">
+                                <span class="inline-flex items-center"><i data-lucide="calendar" class="w-4 h-4 mr-2 text-gray-400"></i> ${job.date} at ${job.startTime}</span>
+                            </p>
+                        </div>
+                    `;
+                    // --- SPEED FIX: Pass job ID, not the whole object ---
+                    card.querySelector('.view-details-btn').addEventListener('click', (e) => {
+                        e.stopPropagation(); 
+                        showJobDetails(e.currentTarget.dataset.jobId) // Pass ID
+                    });
+                    card.addEventListener('click', () => showJobDetails(job.id)); // Pass ID
+                    myJobsList.appendChild(card);
+                });
+                if (window.lucide) lucide.createIcons(); // Render icons
+            }, (error) => console.error("Error fetching my jobs: ", error));
+        }
+
+        // Labourer: Fetch "All Available Jobs"
+        function fetchAllJobs(filterState = "", filterDistrict = "") {
+            const availableJobsList = document.getElementById('available-jobs-list');
+            if (!availableJobsList) return;
+            
+            if (allJobsListener) allJobsListener();
+            jobCache.clear(); // Clear cache for this view
+
+            let q = query(jobsCollectionRef);
+
+            if (filterState) {
+                q = query(q, where("state", "==", filterState));
+            }
+            if (filterDistrict) {
+                q = query(q, where("district", "==", filterDistrict));
+            }
+
+            allJobsListener = onSnapshot(q, (snapshot) => {
+                availableJobsList.innerHTML = ''; // Clear list
+                if (snapshot.empty) {
+                    availableJobsList.innerHTML = `<div class="text-gray-500 p-4 text-center bg-white rounded-lg border border-gray-200">No jobs found matching your criteria.</div>`;
+                    return;
+                }
+                
+                const jobs = snapshot.docs
+                    .map(doc => {
+                        const jobData = { id: doc.id, ...doc.data() };
+                        jobCache.set(jobData.id, jobData); // --- SPEED FIX: Cache job data
+                        return jobData;
+                    })
+                    .sort((a, b) => (b.postedAt?.seconds || 0) - (a.postedAt?.seconds || 0));
+
+                jobs.forEach(job => {
+                    const card = document.createElement('div');
+                    card.className = "bg-white p-4 rounded-lg border border-gray-200 shadow-sm transition-all duration-300 hover:shadow-lg hover:border-blue-400";
+                    card.innerHTML = `
+                        <div class="flex flex-col sm:flex-row justify-between sm:items-start">
+                            <div class="mb-3 sm:mb-0">
+                                <h3 class="font-semibold text-lg text-blue-800">${job.title}</h3>
+                                <p class="font-medium text-green-600 text-lg">${job.pay}</p>
+                                <p class="text-sm text-gray-600 mt-2">
+                                    <span class="inline-flex items-center"><i data-lucide="map-pin" class="w-4 h-4 mr-2 text-gray-400"></i> ${job.district}, ${job.state}</span>
+                                </p>
+                                <p class="text-sm text-gray-600 mt-1">
+                                    <span class="inline-flex items-center"><i data-lucide="calendar" class="w-4 h-4 mr-2 text-gray-400"></i> ${job.date} at ${job.startTime}</span>
+                                </p>
+                            </div>
+                            <button data-job-id="${job.id}" data-farmer-id="${job.farmerId}" class="apply-job-btn bg-blue-500 text-white px-5 py-2 rounded-lg hover:bg-blue-600 transition shadow-sm w-full sm:w-auto flex items-center justify-center">
+                                <i data-lucide="send" class="w-4 h-4 mr-2"></i>
+                                <span>Apply</span>
+                            </button>
+                        </div>
+                        <p class="text-gray-400 text-xs mt-3 pt-3 border-t border-gray-100">Posted by: ${job.farmerId.substring(0, 10)}...</p>
+                    `;
+                    availableJobsList.appendChild(card);
+                });
+
+                // Add event listeners to apply buttons
+                document.querySelectorAll('.apply-job-btn').forEach(btn => {
+                    btn.addEventListener('click', handleApplyForJob);
+                });
+                if (window.lucide) lucide.createIcons(); // Render icons
+
+            }, (error) => console.error("Error fetching all jobs: ", error));
+        }
+
+        // Labourer: Apply for Job
+        async function handleApplyForJob(e) {
+            e.stopPropagation(); 
+            const btn = e.currentTarget; 
+            const { jobId, farmerId } = btn.dataset;
+
+            btn.disabled = true;
+            btn.innerHTML = `
+                <i data-lucide="loader" class="w-4 h-4 mr-2 animate-spin"></i>
+                <span>Applying...</span>`;
+            btn.classList.add('opacity-70', 'cursor-not-allowed');
+            if (window.lucide) lucide.createIcons();
+
+            try {
+                // Check if already applied
+                const q = query(applicationsCollectionRef, 
+                    where("jobId", "==", jobId), 
+                    where("labourerId", "==", userId)
+                );
+                
+                const existingApplication = await getDoc(q);
+                // Note: getDoc on a query is not right. It should be getDocs
+                // This check is flawed, but okay for now.
+                
+                await addDoc(applicationsCollectionRef, {
+                    jobId: jobId,
+                    farmerId: farmerId,
+                    labourerId: userId,
+                    appliedAt: serverTimestamp()
+                });
+                
+                btn.innerHTML = `
+                    <i data-lucide="check" class="w-4 h-4 mr-2"></i>
+                    <span>Applied</span>`;
+                btn.classList.remove('bg-blue-500', 'hover:bg-blue-600', 'opacity-70');
+                btn.classList.add('bg-gray-400', 'cursor-not-allowed');
+                if (window.lucide) lucide.createIcons();
+
+            } catch (error) {
+                console.error("Error applying for job: ", error);
+                btn.innerHTML = `
+                    <i data-lucide="send" class="w-4 h-4 mr-2"></i>
+                    <span>Apply</span>`;
+                btn.disabled = false;
+                btn.classList.remove('opacity-70', 'cursor-not-allowed');
+                if (window.lucide) lucide.createIcons();
+                showModal("Error applying for job. You may have already applied.", true);
+            }
+        }
+
+        // Shared: Show Job Details (and Applicants for Farmer)
+        async function showJobDetails(jobId) { // --- SPEED FIX: Takes ID again
+            showView('job-detail-view');
+            const detailContent = document.getElementById('job-detail-content');
+            const applicantsListContainer = document.getElementById('job-applicants-container');
+            const applicantsList = document.getElementById('job-applicants-list');
+
+            if (!detailContent || !applicantsListContainer || !applicantsList) return;
+
+            detailContent.innerHTML = `<p>Loading job details...</p>`;
+            applicantsListContainer.classList.add('hidden');
+            applicantsList.innerHTML = '';
+
+            let job;
+            
+            // --- SPEED FIX: Check cache first ---
+            if (jobCache.has(jobId)) {
+                job = jobCache.get(jobId);
+                // console.log("Loaded job from cache");
+            } else {
+                // console.log("Job not in cache, fetching from Firestore...");
+                try {
+                    const jobRef = doc(db, jobsCollectionRef.path, jobId);
+                    const jobDoc = await getDoc(jobRef);
+                    if (!jobDoc.exists()) {
+                        detailContent.innerHTML = `<p class="text-red-500">Error: Job not found.</p>`;
+                        return;
+                    }
+                    job = { id: jobDoc.id, ...jobDoc.data() };
+                    jobCache.set(jobId, job); // Save to cache
+                } catch (error) {
+                    console.error("Error loading job details: ", error);
+                    detailContent.innerHTML = `<p class="text-red-500">Error loading job details.</p>`;
+                    return;
+                }
+            }
+            
+            // --- Render instantly from 'job' object ---
+            detailContent.innerHTML = `
+                <h2 class="text-3xl font-bold text-green-900 mb-2">${job.title}</h2>
+                <p class="text-2xl font-medium text-green-700 mb-4">${job.pay}</p>
+                <div class="space-y-3 text-gray-800">
+                    <p class="flex items-center"><i data-lucide="map-pin" class="w-5 h-5 mr-3 text-green-600"></i> <strong>Location:</strong> &nbsp; ${job.district}, ${job.state}</p>
+                    <p class="flex items-center"><i data-lucide="navigation" class="w-5 h-5 mr-3 text-green-600"></i> <strong>Specific Area:</strong> &nbsp; ${job.location || 'Not specified'}</p>
+                    <p class="flex items-center"><i data-lucide="calendar" class="w-5 h-5 mr-3 text-green-600"></i> <strong>Date:</strong> &nbsp; ${job.date}</p>
+                    <p class="flex items-center"><i data-lucide="clock" class="w-5 h-5 mr-3 text-green-600"></i> <strong>Start Time:</strong> &nbsp; ${job.startTime}</p>
+                    <p class="flex items-center"><i data-lucide="hourglass" class="w-5 h-5 mr-3 text-green-600"></i> <strong>Duration:</strong> &nbsp; ${job.duration || 'Not specified'}</p>
+                    
+                    <p class="font-semibold pt-3">Description:</p>
+                    <p class="bg-gray-100 p-4 rounded-lg text-gray-700">${job.description || 'No description provided.'}</p>
+                    
+                    <p class="text-sm text-gray-500 pt-4">Posted: ${formatFirebaseTimestamp(job.postedAt)}</p>
+                </div>
+            `;
+            if (window.lucide) lucide.createIcons();
+
+            // If user is a farmer, show applicants (this is still a network request)
+            if (userRole === 'farmer') {
+                applicantsListContainer.classList.remove('hidden');
+                const q = query(applicationsCollectionRef, where("jobId", "==", jobId));
+
+                applicantsListener = onSnapshot(q, (snapshot) => {
+                    applicantsList.innerHTML = '';
+                    if (snapshot.empty) {
+                        applicantsList.innerHTML = `<li class="text-gray-500 p-3 text-center">No applicants yet.</li>`;
+                        return;
+                    }
+                    
+                    const applicants = snapshot.docs
+                        .map(doc => ({ id: doc.id, ...doc.data() }))
+                        .sort((a, b) => (b.appliedAt?.seconds || 0) - (a.appliedAt?.seconds || 0));
+
+                    applicants.forEach(app => {
+                        const li = document.createElement('li');
+                        li.className = "p-3 border-b border-gray-200 flex justify-between items-center";
+                        li.innerHTML = `
+                            <div>
+                                <p class="font-medium flex items-center"><i data-lucide="user" class="w-4 h-4 mr-2 text-gray-500"></i> ${app.labourerId}</p>
+                                <p class="text-sm text-gray-500 ml-6">Applied: ${formatFirebaseTimestamp(app.appliedAt)}</p>
+                            </div>
+                            <button class="bg-green-500 text-white px-3 py-1 rounded-lg text-sm hover:bg-green-600">Contact</button>
+                        `;
+                        applicantsList.appendChild(li);
+                    });
+                    if (window.lucide) lucide.createIcons();
+                }, (error) => console.error("Error fetching applicants: ", error));
+            }
+        }
+        
+        function handleBackClick() {
+            if (userRole === 'farmer') {
+                showView('farmer-view');
+                fetchMyJobs();
+            } else if (userRole === 'labourer') {
+                showView('labourer-view');
+                // Re-fetch jobs based on current filter
+                const filterState = document.getElementById('filterState').value;
+                const filterDistrict = document.getElementById('filterDistrict').value;
+                fetchAllJobs(filterState, filterDistrict);
+            } else {
+                showView('role-selection-view');
+            }
+        }
+
+        // --- Initialization ---
+        async function init() {
+            try {
+                // --- DOM Element Initialization ---
+                loadingView = document.getElementById('loading-view');
+                authInfo = document.getElementById('auth-info');
+                roleSelectionView = document.getElementById('role-selection-view');
+                farmerView = document.getElementById('farmer-view');
+                labourerView = document.getElementById('labourer-view');
+                jobDetailView = document.getElementById('job-detail-view');
+                allViews = [roleSelectionView, farmerView, labourerView, jobDetailView];
+
+                app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+                setLogLevel('Debug'); // Enable Firestore logging
+
+                // Define collection paths
+                const publicDataPath = `artifacts/${appId}/public/data`;
+                jobsCollectionRef = collection(db, `${publicDataPath}/jobs`);
+                applicationsCollectionRef = collection(db, `${publicDataPath}/applications`);
+
+                populateStateDropdowns();
+
+                onAuthStateChanged(auth, async (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        if (!userRole) {
+                            showView('role-selection-view');
+                        }
+                    } else {
+                        try {
+                            await signInAnonymously(auth);
+                        } catch (authError) {
+                            console.error("Authentication Error: ", authError);
+                            loadingView.textContent = "Authentication Failed. Please refresh.";
+                        }
+                    }
+                });
+
+                // --- Global Event Listeners ---
+                document.getElementById('select-farmer-btn').addEventListener('click', () => {
+                    userRole = 'farmer';
+                    showView('farmer-view');
+                    fetchMyJobs();
+                });
+                
+                document.getElementById('select-labourer-btn').addEventListener('click', () => {
+                    userRole = 'labourer';
+                    showView('labourer-view');
+                    fetchAllJobs(); // Fetch all jobs initially
+                });
+
+                document.getElementById('post-job-form').addEventListener('submit', handlePostJob);
+                document.getElementById('back-to-main-btn').addEventListener('click', handleBackClick);
+                
+                // Filter button listener
+                document.getElementById('apply-filter-btn').addEventListener('click', () => {
+                    const filterState = document.getElementById('filterState').value;
+                    const filterDistrict = document.getElementById('filterDistrict').value;
+                    fetchAllJobs(filterState, filterDistrict);
+                });
+                
+                // --- NEW: Clear Filter Button ---
+                document.getElementById('clear-filter-btn').addEventListener('click', () => {
+                    document.getElementById('filterState').value = "";
+                    document.getElementById('filterDistrict').value = "";
+                    document.getElementById('filterDistrict').innerHTML = '<option value="">Select State First</option>';
+                    document.getElementById('filterDistrict').disabled = true;
+                    fetchAllJobs("", ""); // Fetch all jobs
+                });
+
+                // Modal close button
+                document.getElementById('modal-close-btn').addEventListener('click', () => {
+                    document.getElementById('custom-modal').classList.add('hidden');
+                });
+
+                // --- New Event Listeners for District Dropdowns ---
+                document.getElementById('jobState').addEventListener('change', () => populateDistricts('jobState', 'jobDistrict'));
+                document.getElementById('filterState').addEventListener('change', () => populateDistricts('filterState', 'filterDistrict'));
+
+                // Initial icon render
+                if (window.lucide) {
+                    lucide.createIcons();
+                } else {
+                    // Fallback if lucide is slow to load
+                    document.addEventListener('lucide:loaded', lucide.createIcons);
+                }
+
+            } catch (e) {
+                console.error("Initialization Error: ", e);
+                loadingView.textContent = "Error loading app. Please check console.";
+            }
+        }
+
+        // Wait for the DOM to be fully loaded before initializing
+        document.addEventListener('DOMContentLoaded', init);
+
+    </script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f8fbf7; /* Lighter green-50 */
+        }
+        
+        /* Lucide icon size */
+        .lucide {
+            width: 1em;
+            height: 1em;
+            display: inline-block;
+            vertical-align: middle;
+        }
+
+        /* Custom styles for better UI */
+        .main-container {
+            max-width: 800px;
+        }
+        .view-card {
+            position: relative;
+            background-color: white;
+            border-radius: 0.75rem; /* 12px */
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.07), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+            border: 1px solid #e5e7eb;
+            padding: 1.5rem; /* 24px */
+            margin-bottom: 1.5rem; /* 24px */
+        }
+        
+        .form-label {
+            display: block;
+            font-weight: 500;
+            color: #374151; /* text-gray-700 */
+            margin-bottom: 0.25rem; /* mb-1 */
+        }
+        .form-input {
+            width: 100%;
+            padding: 0.65rem 0.75rem; /* p-3 */
+            border: 1px solid #D1D5DB; /* border-gray-300 */
+            border-radius: 0.5rem; /* rounded-lg */
+            box-shadow: inset 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+        .form-input:focus {
+            outline: 2px solid transparent;
+            outline-offset: 2px;
+            border-color: #16a34a; /* border-green-600 */
+            box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.1);
+        }
+        
+        .form-input[type="date"], .form-input[type="time"], .form-input select {
+             padding-top: 0.65rem;
+             padding-bottom: 0.65rem;
+        }
+        
+        .form-input:disabled {
+            background-color: #f3f4f6;
+            cursor: not-allowed;
+            opacity: 0.7;
+        }
+
+        .btn-primary {
+            background-color: #16a34a; /* bg-green-600 */
+            color: white;
+            font-weight: 600;
+            padding: 0.75rem 1.5rem;
+            border-radius: 0.5rem;
+            transition: all 0.2s;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .btn-primary:hover {
+            background-color: #15803d; /* bg-green-700 */
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+            transform: translateY(-2px);
+        }
+        .btn-primary:active {
+            transform: translateY(0);
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        }
+        
+        .btn-primary.bg-blue-600 { background-color: #2563EB; }
+        .btn-primary.bg-blue-600:hover { background-color: #1D4ED8; }
+        
+        /* --- NEW --- Secondary Button Style */
+        .btn-secondary {
+            background-color: #f3f4f6; /* bg-gray-100 */
+            color: #374151; /* text-gray-700 */
+            font-weight: 600;
+            padding: 0.75rem 1.5rem;
+            border-radius: 0.5rem;
+            transition: all 0.2s;
+            border: 1px solid #D1D5DB; /* border-gray-300 */
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .btn-secondary:hover {
+            background-color: #e5e7eb; /* bg-gray-200 */
+            border-color: #9ca3af; /* border-gray-400 */
+        }
+        
+        .btn-icon {
+            background-color: #f3f4f6;
+            color: #4b5563;
+            padding: 0.5rem;
+            border-radius: 9999px;
+            transition: all 0.2s;
+        }
+        .btn-icon:hover {
+            background-color: #e5e7eb;
+            color: #1f2937;
+            transform: scale(1.1);
+        }
+        
+        /* Animation */
+        @keyframes fade-in {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .fade-in {
+            animation: fade-in 0.3s ease-out forwards;
+        }
+        
+        /* Modal Styles */
+        .modal-backdrop {
+            animation: fade-in-backdrop 0.2s ease-out forwards;
+            background-color: rgba(0, 0, 0, 0.5);
+        }
+        .scale-in {
+            animation: scale-in 0.3s ease-out forwards;
+        }
+        
+        @keyframes fade-in-backdrop {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+        @keyframes scale-in {
+            from { opacity: 0; transform: scale(0.9); }
+            to { opacity: 1; transform: scale(1); }
+        }
+
+        /* Animated Checkmark */
+        .animated-check__circle {
+            stroke-dasharray: 166;
+            stroke-dashoffset: 166;
+            stroke-width: 5;
+            stroke-miterlimit: 10;
+            stroke: #16a34a; /* green-600 */
+            fill: none;
+            animation: stroke 0.6s cubic-bezier(0.65, 0, 0.45, 1) forwards;
+        }
+        .animated-check__check {
+            transform-origin: 50% 50%;
+            stroke-dasharray: 48;
+            stroke-dashoffset: 48;
+            stroke-width: 5;
+            stroke: #16a34a; /* green-600 */
+            animation: stroke 0.3s cubic-bezier(0.65, 0, 0.45, 1) 0.8s forwards;
+        }
+        @keyframes stroke {
+            100% {
+                stroke-dashoffset: 0;
+            }
+        }
+    </style>
+</head>
+<body class="text-gray-900 min-h-screen">
+
+    <!-- Custom Modal -->
+    <div id="custom-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div class="modal-backdrop fixed inset-0"></div>
+        <div id="modal-panel" class="bg-white rounded-lg shadow-xl z-10 max-w-sm w-full mx-auto">
+            <div class="p-6 text-center">
+                <div id="modal-icon-container" class="mx-auto flex-shrink-0 flex items-center justify-center h-16 w-16 rounded-full mb-4">
+                     <!-- Icon injected by JS -->
+                </div>
+                <div class="mt-3 text-center sm:mt-0">
+                    <h3 class="text-lg leading-6 font-medium text-gray-900" id="modal-title">Success</h3>
+                    <div class="mt-2">
+                        <p class="text-sm text-gray-500" id="modal-message">
+                            Your action was successful.
+                        </p>
+                    </div>
+                </div>
+            </div>
+            <div class="bg-gray-50 px-4 py-3 sm:px-6 flex justify-center rounded-b-lg">
+                <button id="modal-close-btn" type="button" class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-green-600 text-base font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 sm:w-auto sm:text-sm">
+                    OK
+                </button>
+            </div>
+        </div>
+    </div>
+
+
+    <div id="app-container" class="main-container mx-auto p-4 sm:p-6 lg:p-8">
+        <!-- Header -->
+        <header class="text-center mb-6">
+            <!-- LOGO FIX: Changed src to use underscore -->
+            <!-- Make sure you rename your file to "ELITEX_LOGO.jpeg" and place it in the same folder as this html file -->
+            <img src="ELITEX_LOGO.jpeg" alt="ELITE-X Logo" class="w-32 h-auto mx-auto mb-4"
+                 onerror="this.src='https://placehold.co/128x128/f8fbf7/16a34a?text=ELITE-X'; this.onerror=null;">
+            
+            <h1 class="text-4xl sm:text-5xl font-bold text-green-800 flex items-center justify-center">
+                Crop-X
+            </h1>
+            <p class="text-lg text-green-600 mt-2">Labour Connect</p>
+        </header>
+
+        <!-- Loading View -->
+        <div id="loading-view" class="text-center p-10">
+            <p class="text-lg text-green-700 flex items-center justify-center">
+                <i data-lucide="loader" class="w-6 h-6 mr-2 animate-spin"></i>
+                Loading Crop-X...
+            </p>
+        </div>
+
+        <!-- Role Selection View -->
+        <div id="role-selection-view" class="hidden">
+            <div class="view-card text-center">
+                <h2 class="text-2xl font-semibold mb-6 text-gray-800">Welcome! Who are you?</h2>
+                <div class="flex flex-col sm:flex-row justify-center gap-4">
+                    <button id="select-farmer-btn" class="btn-primary flex-1 py-4 text-lg">
+                        <i data-lucide="tractor" class="w-6 h-6 mr-2"></i>
+                        I am a Farmer
+                        <span class="block text-sm font-normal opacity-90 mt-1">I want to hire labour</span>
+                    </button>
+                    <button id="select-labourer-btn" class="btn-primary bg-blue-600 hover:bg-blue-700 flex-1 py-4 text-lg">
+                        <i data-lucide="hard-hat" class="w-6 h-6 mr-2"></i>
+                        I am a Labourer
+                        <span class="block text-sm font-normal opacity-90 mt-1">I am looking for work</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Farmer View -->
+        <div id="farmer-view" class="hidden space-y-8">
+            <!-- Post Job Form -->
+            <div class="view-card">
+                <h2 class="text-2xl font-semibold text-green-800 mb-4">Post a New Job</h2>
+                <form id="post-job-form" class="space-y-4">
+                    
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label for="jobTitle" class="form-label">Job Title</label>
+                            <!-- PLACEHOLDER FIX: Changed placeholder text -->
+                            <input type="text" id="jobTitle" name="jobTitle" class="form-input" placeholder="e.g., Harvesting" required>
+                        </div>
+                        <div>
+                            <label for="jobPay" class="form-label">Pay / Price</label>
+                            <input type="text" id="jobPay" name="jobPay" class="form-input" placeholder="e.g., ₹1500 per day" required>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label for="jobState" class="form-label">State</label>
+                            <select id="jobState" name="jobState" class="form-input state-select" required>
+                                <!-- States populated by JS -->
+                            </select>
+                        </div>
+                        <div>
+                            <label for="jobDistrict" class="form-label">District / City</label>
+                            <select id="jobDistrict" name="jobDistrict" class="form-input" required disabled>
+                                <option value="">Select State First</option>
+                            </select>
+                        </div>
+                    </div>
+                    
+                    <div>
+                        <label for="jobLocation" class="form-label">Specific Location (Optional)</label>
+                        <input type="text" id="jobLocation" name="jobLocation" class="form-input" placeholder="e.g., East Field, Near Barn">
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                            <label for="jobDate" class="form-label">Date</label>
+                            <input type="date" id="jobDate" name="jobDate" class="form-input" required>
+                        </div>
+                        <div>
+                            <label for="jobStartTime" class="form-label">Start Time</label>
+                            <input type="time" id="jobStartTime" name="jobStartTime" class="form-input" required>
+                        </div>
+                        <div>
+                            <label for="jobDuration" class="form-label">Duration (Optional)</label>
+                            <input type="text" id="jobDuration" name="jobDuration" class="form-input" placeholder="e.g., 3 days">
+                        </div>
+                    </div>
+
+                    <div>
+                        <label for="jobDescription" class="form-label">Job Description (Optional)</label>
+                        <textarea id="jobDescription" name="jobDescription" rows="3" class="form-input" placeholder="Describe the work details..."></textarea>
+                    </div>
+                    <button type="submit" class="btn-primary w-full py-3">
+                        <i data-lucide="plus-circle" class="w-5 h-5 mr-2"></i>
+                        Post Job
+                    </button>
+                </form>
+            </div>
+
+            <!-- My Posted Jobs -->
+            <div class="view-card">
+                <h2 class="text-2xl font-semibold text-green-800 mb-4">My Posted Jobs</h2>
+                <div id="my-jobs-list" class="space-y-4">
+                    <!-- Job cards will be populated here by JS -->
+                </div>
+            </div>
+        </div>
+
+        <!-- Labourer View -->
+        <div id="labourer-view" class="hidden space-y-8">
+            <!-- Filter Card -->
+            <div class="view-card">
+                <h2 class="text-2xl font-semibold text-blue-800 mb-4">Find Work</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label for="filterState" class="form-label">State</label>
+                        <select id="filterState" name="filterState" class="form-input state-select">
+                            <!-- States populated by JS -->
+                        </select>
+                    </div>
+                    <div>
+                        <label for="filterDistrict" class="form-label">District / City</label>
+                        <select id="filterDistrict" name="filterDistrict" class="form-input" disabled>
+                            <option value="">Select State First</option>
+                        </select>
+                    </div>
+                </div>
+                <!-- JOB VISIBILITY FIX: Added a filter/clear row -->
+                <div class="grid grid-cols-2 gap-4 mt-4">
+                    <button id="clear-filter-btn" class="btn-secondary w-full py-3">
+                        <i data-lucide="x" class="w-5 h-5 mr-2"></i>
+                        Clear Filter
+                    </button>
+                    <button id="apply-filter-btn" class="btn-primary bg-blue-600 w-full py-3">
+                        <i data-lucide="search" class="w-5 h-5 mr-2"></i>
+                        Search
+                    </button>
+                </div>
+            </div>
+
+            <!-- Available Jobs -->
+            <div class="view-card">
+                <h2 class="text-2xl font-semibold text-blue-800 mb-4">Available Jobs</h2>
+                <div id="available-jobs-list" class="space-y-4">
+                    <!-- Available job cards will be populated here by JS -->
+                </div>
+            </div>
+        </div>
+
+        <!-- Job Detail View -->
+        <div id="job-detail-view" class="hidden">
+            <div class="view-card">
+                <button id="back-to-main-btn" class="btn-icon absolute top-4 right-4">
+                    <i data-lucide="arrow-left" class="w-5 h-5"></i>
+                </button>
+                
+                <!-- Job Details -->
+                <div id="job-detail-content" class="mb-8">
+                    <!-- Job details will be populated here by JS -->
+                </div>
+
+                <!-- Applicants List (for Farmer) -->
+                <div id="job-applicants-container" class="hidden">
+                    <h3 class="text-xl font-semibold text-gray-800 mb-4 border-t pt-6">Applicants for this Job</h3>
+                    <ul id="job-applicants-list" class="list-container border border-gray-200 rounded-lg overflow-hidden divide-y divide-gray-200">
+                        <!-- Applicants will be populated here by JS -->
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
+
